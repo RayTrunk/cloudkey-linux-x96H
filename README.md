@@ -9,6 +9,8 @@ Unofficial project, not affiliated with or endorsed by the makers of the box, Al
 Tested on one box (board `YB927_141_V1.1`) with 4 GB RAM, 32 GB eMMC and the AIC8800D80 WiFi and
 Bluetooth chip. Boxes sold under the same name with another board or WiFi chip may not work.
 
+![fastfetch on the X96H: Debian 13, Linux 7.3.6, sun50i-h618 with 4 cores at 1.42 GHz, Mali GPU, 3.83 GiB RAM](docs/images/fastfetch.png)
+
 ## Status
 
 | Feature | Status |

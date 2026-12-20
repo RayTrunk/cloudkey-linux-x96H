@@ -1,0 +1,12 @@
+[Unit]
+Description=X96H front display (time, LAN, WiFi, USB and card icons)
+ConditionPathExists=/dev/gpiochip1
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/cloudkey-display
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

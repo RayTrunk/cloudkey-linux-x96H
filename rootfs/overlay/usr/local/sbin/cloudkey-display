@@ -1,0 +1,131 @@
+#!/usr/bin/python3
+# Front display of the X96H: AiP1628 (TM1628 compatible) on GPIOs, STB PC12, CLK PC7, DIO PC2.
+# Shows the time (HH:MM, blinking colon) and the LAN, WiFi, USB and CARD icons.
+# Wiring (found by probing): every grid drives one segment, every bit one digit.
+#   grid 0..6 = segment a b c d e f g; bits 7..4 = digits 1..4 (left to right on the mounted box); bit 3 = icons:
+#   grid 0 USB, 1 CARD, 2 WiFi outer arcs, 3 WiFi dot + inner arc, 4 colon, 5 APPS, 6 LAN.
+# Auto increment of the display address does not work on this board, every byte is sent with its own address.
+# Run by cloudkey-display.service; --off blanks the display, --test lights everything.
+import glob, os, signal, sys, time
+import gpiod
+from gpiod.line import Direction, Value
+
+CHIP = "/dev/gpiochip1"
+STB, CLK, DIO = 2 * 32 + 12, 2 * 32 + 7, 2 * 32 + 2	# PC12, PC7, PC2
+BRIGHTNESS = int(os.environ.get("CLOUDKEY_DISPLAY_BRIGHTNESS", "4"))	# 0..7
+
+SEG_GRID = {"a": 0, "b": 1, "c": 2, "d": 3, "e": 4, "f": 5, "g": 6}
+DIGIT_BIT = [7, 6, 5, 4]			# left to right, as seen on the mounted box
+ICON_BIT = 3
+ICON_GRID = {"usb": 0, "card": 1, "wifi_outer": 2, "wifi_inner": 3, "colon": 4, "apps": 5, "lan": 6}
+FONT = {"0": "abcdef", "1": "bc", "2": "abdeg", "3": "abcdg", "4": "bcfg", "5": "acdfg",
+        "6": "acdefg", "7": "abc", "8": "abcdefg", "9": "abcdfg", "-": "g", " ": ""}
+H, L = Value.ACTIVE, Value.INACTIVE
+
+class Display:
+    def __init__(self):
+        out = gpiod.LineSettings(direction=Direction.OUTPUT, output_value=H)
+        self.r = gpiod.request_lines(CHIP, consumer="cloudkey-display",
+                                     config={STB: out, CLK: out, DIO: out})
+        self.last = None
+    def _byte(self, b):
+        for i in range(8):
+            self.r.set_value(CLK, L)
+            self.r.set_value(DIO, H if b >> i & 1 else L)
+            self.r.set_value(CLK, H)
+    def _cmd(self, *bs):
+        self.r.set_value(STB, L)
+        for b in bs:
+            self._byte(b)
+        self.r.set_value(STB, H)
+    def show(self, ram, on=True):
+        if (ram, on) == self.last:
+            return
+        self._cmd(0x03)				# 7 grids x 10 segments
+        self._cmd(0x44)				# write data, fixed address
+        for a, v in enumerate(ram):
+            self._cmd(0xC0 | a, v)
+        self._cmd(0x88 | BRIGHTNESS if on else 0x80)
+        self.last = (ram, on)
+    def close(self):
+        self.r.release()
+
+def render(text, icons):
+    ram = [0] * 14
+    for pos, ch in enumerate(text[:4]):
+        for s in FONT.get(ch, ""):
+            ram[2 * SEG_GRID[s]] |= 1 << DIGIT_BIT[pos]
+    for name in icons:
+        ram[2 * ICON_GRID[name]] |= 1 << ICON_BIT
+    return ram
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+def lan_up():
+    for d in glob.glob("/sys/class/net/*"):
+        n = os.path.basename(d)
+        if n != "lo" and not os.path.exists(d + "/wireless") and os.path.exists(d + "/device") \
+                and read(d + "/carrier") == "1":
+            return True
+    return False
+
+def wifi_level():			# 0: not connected, 1: connected, 2: connected with a good signal
+    for line in read("/proc/net/wireless").splitlines()[2:]:
+        f = line.split()
+        if len(f) > 2 and read(f"/sys/class/net/{f[0].rstrip(':')}/operstate") == "up":
+            return 2 if float(f[2].rstrip(".")) >= 35 else 1	# link quality, out of 70
+    return 0
+
+def usb_device():			# anything plugged in except the root hubs
+    return any(":" not in os.path.basename(d) for d in glob.glob("/sys/bus/usb/devices/[0-9]*-*"))
+
+def sd_card():
+    return any("4020000" in os.path.realpath(d) for d in glob.glob("/sys/block/mmcblk*/device"))
+
+def frame(blink):
+    time.tzset()			# follow a time zone change made with cloudkey-config
+    now = time.localtime()
+    text = time.strftime("%H%M", now) if now.tm_year >= 2025 else "----"
+    icons = []
+    if blink:
+        icons.append("colon")
+    if lan_up():
+        icons.append("lan")
+    w = wifi_level()
+    if w:
+        icons.append("wifi_inner")
+    if w == 2:
+        icons.append("wifi_outer")
+    if usb_device():
+        icons.append("usb")
+    if sd_card():
+        icons.append("card")
+    return render(text, icons)
+
+def main():
+    d = Display()
+    if "--off" in sys.argv[1:]:
+        d.show([0] * 14, on=False)
+        d.close()
+        return
+    if "--test" in sys.argv[1:]:
+        d.show([0xFF, 0x03] * 7)
+        d.close()
+        return
+    def stop(*_):
+        d.show([0] * 14, on=False)
+        d.close()
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    while True:
+        d.show(frame(int(time.time()) % 2 == 0))
+        time.sleep(1 - time.time() % 1 + 0.01)
+
+if __name__ == "__main__":
+    main()

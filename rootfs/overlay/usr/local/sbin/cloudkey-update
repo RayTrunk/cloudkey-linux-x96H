@@ -1,0 +1,154 @@
+#!/bin/bash
+# Updates the kernel of the X96H. Debian itself is updated with apt.
+# Replaces /boot/Image, the device tree and the kernel modules. The previous kernel stays as
+# /boot/Image.old and can be started from the U-Boot menu ("previous") or restored with --rollback.
+set -euo pipefail
+
+URL="${CK_URL:-https://github.com/RayTrunk/cloudkey-linux-x96H}"
+R="${CK_TESTROOT:-}"	# tests only: replaces /
+B="$R/boot"
+DTB=dtb/allwinner/sun50i-h618-x96h.dtb
+DIR="$R/var/lib/cloudkey"
+MODS="$R/usr/lib/modules"
+EMMC_CONF="$R/etc/cloudkey/emmc-max-frequency"	# set by cloudkey-config, applied to every new device tree
+EMMC_NODE=/soc/mmc@4022000
+
+usage() {
+	cat <<-END
+	Usage: cloudkey-update [options]
+	  (none)       install the kernel of the latest release
+	  --check      only show whether there is a newer kernel
+	  --file DIR   install Image, sun50i-h618-x96h.dtb and modules.tar.gz from a local directory
+	  --rollback   go back to the previous kernel
+	  --force      install even if this kernel is already installed
+	  -y, --yes    do not ask
+	END
+}
+die() { echo "ERROR: $*" >&2; exit 1; }
+
+MODE=update SRC="" YES="" FORCE=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--check) MODE=check ;;
+		--rollback) MODE=rollback ;;
+		--file) SRC="${2:-}"; [ -d "$SRC" ] || die "Directory not found: '$SRC'"; shift ;;
+		--force) FORCE=1 ;;
+		-y|--yes) YES=1 ;;
+		-h|--help) usage; exit 0 ;;
+		*) usage >&2; exit 2 ;;
+	esac
+	shift
+done
+
+[ "$(id -u)" = 0 ] || [ -n "$R" ] || die "Please run with sudo"
+tr '\0' '\n' < "$R/proc/device-tree/compatible" | grep -qx 'x96,x96h' || die "This is not an X96H"
+[ -f "$B/Image" ] || die "/boot/Image not found"
+mkdir -p "$DIR"
+exec 9> "$DIR/lock"
+flock -n 9 || die "Another update is running"
+WORK="$DIR/new"
+trap 'rm -rf "$WORK" "$MODS/.new"; rm -f "$B/Image.new" "$B/$DTB.new"' EXIT
+
+version() { { grep -aom1 'Linux version [0-9][^ ]*' "$1" || true; } | cut -d' ' -f3; }	# of an uncompressed arm64 Image
+confirm() {
+	[ -z "$YES" ] || return 0
+	local a
+	read -rp "$1 [y/N] " a || true
+	[ "$a" = y ] || [ "$a" = Y ] || die "Aborted, nothing was changed"
+}
+get() { curl -fL --retry 3 --proto '=http,https' -sS -o "$2" "$1" || die "Download failed: $1"; }
+emmc_freq() {	# apply the eMMC clock chosen in cloudkey-config to a device tree file
+	[ -s "$EMMC_CONF" ] || return 0
+	fdtput -t u "$1" "$EMMC_NODE" max-frequency "$(cat "$EMMC_CONF")" || die "Cannot set the eMMC clock in $1"
+}
+swap() {	# $1 <-> $1.old
+	mv "$1" "$1.tmp" && mv "$1.old" "$1" && mv "$1.tmp" "$1.old"
+}
+
+# --- Rollback: the previous kernel and device tree become the current ones ---
+if [ $MODE = rollback ]; then
+	[ -f "$B/Image.old" ] && [ -f "$B/$DTB.old" ] || die "There is no previous kernel"
+	OLD=$(version "$B/Image.old")
+	[ -d "$MODS/$OLD" ] || die "The modules of the previous kernel $OLD are missing"
+	echo "Running kernel:  $(uname -r)"
+	echo "Previous kernel: $OLD"
+	confirm "Switch to the previous kernel?"
+	trap '' INT TERM HUP
+	swap "$B/Image"
+	swap "$B/$DTB"
+	sync
+	echo "Done. The previous kernel starts with the next reboot: sudo reboot"
+	exit 0
+fi
+
+# --- Get the new files into $WORK ---
+rm -rf "$WORK"; mkdir -p "$WORK"
+if [ -n "$SRC" ]; then
+	for f in Image sun50i-h618-x96h.dtb modules.tar.gz; do
+		[ -f "$SRC/$f" ] || die "Missing in $SRC: $f"
+		cp "$SRC/$f" "$WORK/$f"
+	done
+else
+	command -v curl > /dev/null || die "curl is missing: sudo apt install curl"
+	TAG=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$URL/releases/latest") || die "Cannot reach $URL"
+	TAG="${TAG##*/}"
+	echo "Latest release: $TAG"
+	SUMS=$(curl -fsSL "$URL/releases/download/$TAG/SHA256SUMS") || die "Download failed: SHA256SUMS"
+	for f in Image sun50i-h618-x96h.dtb modules.tar.gz; do
+		SUM=$(awk -v f="$f" '$2==f {print $1}' <<< "$SUMS")
+		[ "${#SUM}" = 64 ] || die "No checksum for $f in $TAG"
+		[ $MODE = check ] && [ "$f" != Image ] && continue	# --check needs only the kernel version
+		get "$URL/releases/download/$TAG/$f" "$WORK/$f"
+		[ "$(sha256sum < "$WORK/$f" | cut -d' ' -f1)" = "$SUM" ] || die "Checksum mismatch: $f"
+	done
+fi
+VER=$(version "$WORK/Image")
+[ -n "$VER" ] || die "The image does not contain a readable kernel"
+if [ $MODE != check ]; then
+	LIST=$(tar -tzf "$WORK/modules.tar.gz" 2>/dev/null) || die "The module archive is damaged"
+	grep -qx "$VER/modules.dep" <<< "$LIST" || die "The modules do not belong to this kernel"
+	fdtget "$WORK/sun50i-h618-x96h.dtb" / compatible > /dev/null 2>&1 || die "Not a device tree: sun50i-h618-x96h.dtb"
+fi
+
+CUR=$(version "$B/Image")
+echo "Running kernel:   $(uname -r)"
+echo "Installed kernel: $CUR"
+echo "New kernel:       $VER"
+if [ "$VER" = "$CUR" ] && [ -z "$FORCE" ]; then
+	echo "Already installed."
+	exit 0
+fi
+if [ $MODE = check ]; then
+	echo "An update is available: sudo cloudkey-update"
+	exit 0
+fi
+confirm "Install this kernel?"
+
+# --- Modules first, they do not affect the running kernel ---
+rm -rf "$MODS/.new"; mkdir -p "$MODS/.new"
+tar -xzf "$WORK/modules.tar.gz" -C "$MODS/.new" --no-same-owner || die "Cannot unpack the modules, the kernel is unchanged"
+rm -rf "${MODS:?}/$VER"
+mv "$MODS/.new/$VER" "$MODS/$VER"
+depmod -b "${R:-/}" "$VER" 2>/dev/null || true
+
+# --- Kernel and device tree: new files beside the old ones, then rename ---
+cp "$WORK/Image" "$B/Image.new"
+cp "$WORK/sun50i-h618-x96h.dtb" "$B/$DTB.new"
+emmc_freq "$B/$DTB.new"
+sync
+trap '' INT TERM HUP	# do not stop halfway
+mv -f "$B/Image" "$B/Image.old"
+mv -f "$B/$DTB" "$B/$DTB.old"
+mv "$B/Image.new" "$B/Image"
+mv "$B/$DTB.new" "$B/$DTB"
+sync
+
+# Keep only the modules of the running, the new and the previous kernel.
+PREV=$(version "$B/Image.old")
+for d in "$MODS"/*-cloudkey-linux-*; do
+	[ -d "$d" ] || continue
+	case "${d##*/}" in "$(uname -r)"|"$VER"|"$PREV") ;; *) rm -rf "$d" ;; esac
+done
+sync
+echo "Done. The new kernel starts with the next reboot: sudo reboot"
+echo "To go back: sudo cloudkey-update --rollback (or choose \"previous\" in the U-Boot menu)"

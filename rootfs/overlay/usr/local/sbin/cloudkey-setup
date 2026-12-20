@@ -1,0 +1,37 @@
+#!/bin/bash
+# First login on the console of a new system (root without password, only on the console):
+# creates the user account with sudo rights and locks root. Then SSH works with that user.
+set -uo pipefail
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin LC_ALL=C.UTF-8
+TITLE="X96H first setup"
+FLAG=/etc/cloudkey-setup
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "Please run as root"
+[ -e "$FLAG" ] || { echo "The setup is already done. Settings: sudo cloudkey-config"; exit 0; }
+ask() { whiptail --title "$TITLE" "$@" 3>&1 1>&2 2>&3; }
+msg() { whiptail --title "$TITLE" --msgbox "$1" 14 72; }
+
+msg "Welcome to Debian on the X96H.\n\nCreate your user account now. It may use sudo. Afterwards root is locked and you log in with this user, on the console or with SSH."
+while :; do
+	U=$(ask --inputbox "User name (lower case letters, digits, - and _):" 10 72) || exit 0
+	if ! [[ "$U" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then msg "\"$U\" is not a valid user name."; continue; fi
+	if id "$U" > /dev/null 2>&1; then msg "The user \"$U\" exists already."; continue; fi
+	break
+done
+while :; do
+	P1=$(ask --passwordbox "Password for $U:" 10 72) || exit 0
+	P2=$(ask --passwordbox "The same password again:" 10 72) || exit 0
+	[ "$P1" = "$P2" ] || { msg "The passwords are different."; continue; }
+	[ ${#P1} -ge 8 ] || { msg "Please use at least 8 characters."; continue; }
+	break
+done
+useradd -m -s /bin/bash -G sudo,netdev,audio,video,plugdev,dialout "$U" 2>/dev/null ||
+	useradd -m -s /bin/bash -G sudo "$U" || die "Cannot create the user $U"
+printf '%s:%s\n' "$U" "$P1" | chpasswd || die "Cannot set the password"
+unset P1 P2
+passwd -l root > /dev/null
+rm -f "$FLAG"
+A=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | paste -sd' ')
+msg "Done. Log in as \"$U\" from now on.\n\nSSH: ssh $U@${A%% *}\nSettings (network, WiFi, time zone, kernel): sudo cloudkey-config\n\nThis session ends now."
+kill -HUP "$PPID" 2>/dev/null || exit 0

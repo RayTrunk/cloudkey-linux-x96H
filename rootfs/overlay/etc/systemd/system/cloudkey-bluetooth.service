@@ -1,0 +1,14 @@
+[Unit]
+Description=X96H built-in Bluetooth (AIC8800D80 on ttyS1)
+ConditionPathExists=/usr/bin/hciattach
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/cloudkey-bluetooth-attach
+ExecStop=-/usr/bin/pkill -f "hciattach.*/dev/ttyS1"
+
+[Install]
+WantedBy=multi-user.target

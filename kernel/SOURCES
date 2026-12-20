@@ -1,0 +1,19 @@
+# Sources of the kernel, the WiFi driver and the boot loader in the releases.
+# Together with the files in this repository they are the complete sources (GPL).
+
+linux            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git  v7.3.6
+armbian patches  https://github.com/armbian/build  89033b350c1462dcf29898d31808f9d39d40cbd4
+                 patch/kernel/archive/sunxi-7.3, applied by tools/apply-armbian-sunxi.sh in the order of
+                 its series.conf, without the disabled ones and those that do not apply to 7.3.6
+config           kernel/config (Armbian linux-sunxi64-edge.config for 7.3) + kernel/x96h.config
+device tree      dts/sun50i-h618-x96h.dts, based on sun50i-h618-transpeed-8k618-t.dts
+
+aic8800 driver   https://github.com/radxa-pkg/aic8800  d0b8883ce132d1d80b81ba1677a62ddf1f1d2cd9
+                 (tag 5.0+git20260123.5f7be68d-12) with its Debian patch series
+                 + patches/aic8800, fetched by tools/fetch-aic8800.sh
+
+u-boot           https://source.denx.de/u-boot/u-boot.git  v2026.10
+                 (5508406582f6f7120dce0c4b3059819a41788db2), transpeed-8k618-t_defconfig + uboot/x96h.config
+tf-a (bl31)      https://review.trustedfirmware.org/TF-A/trusted-firmware-a  v2.16.0
+                 (87cc230066271910096e025cf07376dba6c361d8), PLAT=sun50i_h616
+                 both built by tools/build-uboot.sh

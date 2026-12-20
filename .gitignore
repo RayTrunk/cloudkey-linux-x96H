@@ -12,3 +12,4 @@
 !/uboot/
 !/docs/
 __pycache__/
+/rootfs/rootfs.tar

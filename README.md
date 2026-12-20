@@ -1,0 +1,177 @@
+# Debian 13 with Linux 7.3 for the X96H TV box
+
+Plain Debian 13 "trixie" (arm64) with a mainline based Linux 7.3 kernel and mainline U-Boot for the
+X96H (Allwinner H618). It starts from a microSD card and can then be installed on the internal eMMC.
+
+Unofficial project, not affiliated with or endorsed by the makers of the box, Allwinner or AICSemi.
+**Use at your own risk.**
+
+Tested on one box (board `YB927_141_V1.1`) with 4 GB RAM, 32 GB eMMC and the AIC8800D80 WiFi and
+Bluetooth chip. Boxes sold under the same name with another board or WiFi chip may not work.
+
+## Status
+
+| Feature | Status |
+|---|---|
+| CPU frequency scaling | works, 480-1416 MHz (1512 MHz is not allowed for the speed bin of this chip) |
+| eMMC | works, HS200 at 150 MHz, about 87 MB/s |
+| microSD card | works, high speed at 50 MHz, about 21 MB/s (the board cannot switch the card to 1.8 V) |
+| Ethernet | works, 100 Mbit/s (internal AC300 PHY), about 84 Mbit/s |
+| HDMI picture and sound | works |
+| Analog audio (AV jack) | driver loads, untested |
+| WiFi | works, 2.4 and 5 GHz networks found; about 30-50 Mbit/s on 2.4 GHz; SDIO in UHS SDR50 mode (100 MHz) |
+| Bluetooth | works, device search with names; pairing untested |
+| USB | works, both ports (USB 2.0) |
+| Front display | works: time, LAN, WiFi, USB and card icons, see [Front display](#front-display) |
+| Power off | works |
+| GPU (Mali-G31, `panfrost`) | works with Mesa (OpenGL ES 3.1), not included in the image |
+| Video decoder (`cedrus`: H.264, H.265, MPEG-2, VP8) | works with GStreamer `v4l2codecs`, not included in the image |
+| IR remote, S/PDIF | not supported yet |
+| eMMC installer, kernel updates and rollback | tested on one device |
+
+## Installation
+
+You need a microSD card of at least 4 GB and either an HDMI screen with a USB keyboard or a serial
+console (115200 baud, pads `RX TX GND` on the bottom of the board).
+
+1. Download `cloudkey-linux-x96h-*.img.xz` from the [latest release](../../releases/latest) and write
+   it to the card, e.g. with balenaEtcher or Raspberry Pi Imager. On Linux:
+
+   ```sh
+   xzcat cloudkey-linux-x96h-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync
+   ```
+
+2. Insert the card and connect power. The boot ROM of the H618 checks the card before the eMMC, so with
+   a card inserted the box starts from the card and the system on the eMMC is not changed. The first
+   start grows the filesystem to the size of the card.
+3. Log in on the screen or the serial console as `root`, **without a password**. This works only on the
+   first login and only on the console, not over SSH. A dialog asks for your user name and password,
+   then `root` is locked.
+4. Log in with your user (also `ssh USERNAME@IP`, the address is shown after the login) and run
+   `sudo cloudkey-config` to set the time zone, WiFi and more, see [Settings](#settings).
+
+After every login an overview shows the kernel, temperature, memory, storage and network addresses.
+
+### Installing on the eMMC
+
+> **This erases everything on the eMMC, including the Android system of the box.**
+
+Start Debian from the card, then:
+
+```sh
+sudo cloudkey-install-emmc --check   # only checks, writes nothing
+sudo cloudkey-install-emmc           # asks you to type ERASE, then copies the running system
+```
+
+The installer saves the first 32 MiB of the eMMC (partition table and Android boot loader) and the
+eMMC boot partitions to `/root/emmc-backup-*` on the card, writes the U-Boot of the card to 8 KiB,
+creates one partition and copies Debian with all users and settings. **Copy the backup from the card
+to a safe place** before you write a new image to that card. Then switch off, remove the card and
+start again. A card that is inserted always has priority, so a card with this image is also your
+emergency system.
+
+Going back to Android needs the stock firmware and the Allwinner flashing tools; this is not covered here.
+
+## Settings
+
+```sh
+sudo cloudkey-config
+```
+
+A menu for the device name, password, time zone, time servers and language, a fixed address for the
+network cable, WiFi, Bluetooth, the eMMC installer and kernel updates. A new fixed address must be
+confirmed: without an answer within 3 minutes the previous setting returns.
+
+## Updates
+
+`sudo apt update && sudo apt full-upgrade` updates Debian, but **not the kernel**. The kernel is
+part of the releases of this project:
+
+```sh
+sudo cloudkey-update --check      # is there a newer kernel?
+sudo cloudkey-update              # install it, then: sudo reboot
+sudo cloudkey-update --rollback   # back to the previous kernel
+```
+
+The download is checked against `SHA256SUMS`. The new kernel, device tree and modules are installed
+next to the old ones: `/boot/Image.old` stays as the way back, also selectable as `previous` in the
+U-Boot menu on the serial console. `--file DIR` installs `Image`, `sun50i-h618-x96h.dtb` and
+`modules.tar.gz` from a local directory.
+
+## WiFi and Bluetooth
+
+The driver and the firmware are included.
+
+```sh
+sudo cloudkey-wifi   # search for networks and connect
+sudo cloudkey-blue   # install bluez, search, pair, connect and remove devices
+```
+
+`cloudkey-wifi --status` shows the connection, `--off` deletes it. The network cable has priority as
+long as it is plugged in.
+
+## Front display
+
+`cloudkey-display.service` drives the AiP1628 display driver over three GPIOs (STB PC12, CLK PC7,
+DIO PC2) and shows:
+
+- the time (HH:MM with a blinking colon; `--:--` until the clock is set over the network), in the time
+  zone set with `cloudkey-config`
+- LAN while a network cable has a link, WiFi (dot and inner arc when connected, outer arcs with a good
+  signal), USB while a USB device is plugged in, CARD while a microSD card is inserted
+
+`CLOUDKEY_DISPLAY_BRIGHTNESS=0..7` in a drop-in of the service sets the brightness (default 4);
+`sudo systemctl disable --now cloudkey-display` switches the display off.
+
+## Fixes compared to other images
+
+- WiFi: the pins of the SDIO bus (port G) get their 1.8 V supply, without it the AIC8800 does not answer.
+- WiFi driver: the SDIO clock is limited to what the bus mode and the host allow, instead of the fixed
+  value of the vendor driver.
+- USB: the 5 V supply of the ports (switched by PH8) and the third and fourth USB controllers are
+  enabled; the device tree of the reference board has neither.
+- microSD card detect on PF6, DRAM supply at 1.5 V.
+- HDMI sound: the audio hub of the H616 display pipeline is enabled.
+- Front display driver (see above), found by probing the GPIOs, as the factory device tree is not
+  public.
+- Kernel messages stay off the console (`loglevel=3`), so they do not cover the login.
+
+## Building
+
+Requires Debian 13 (WSL works) with `gcc-aarch64-linux-gnu`, `mmdebstrap`, `qemu-user-static`,
+`device-tree-compiler`, `swig`, `python3-pyelftools` and the usual kernel build packages. All sources
+are listed in [kernel/SOURCES](kernel/SOURCES).
+
+1. **Boot loader:** check out U-Boot `v2026.10` and TF-A `v2.16.0`, then
+   `tools/build-uboot.sh UBOOT_TREE TFA_TREE PYTHON_VENV OUT_DIR`
+2. **Kernel tree:** check out Linux `v7.3.6`, then
+   `tools/apply-armbian-sunxi.sh LINUX_TREE ARMBIAN_BUILD/patch/kernel/archive/sunxi-7.3`
+3. **Kernel:** `tools/build-kernel.sh LINUX_TREE BUILD_DIR OUT_DIR` (configuration: `kernel/config`
+   plus `kernel/x96h.config`, device tree: `dts/sun50i-h618-x96h.dts`)
+4. **WiFi driver:** `tools/fetch-aic8800.sh AIC_DIR`, then
+   `tools/build-aic8800.sh AIC_DIR/src BUILD_DIR AIC_DIR`
+5. **Root filesystem:** `rootfs/build.sh OUT_DIR AIC_DIR/aic8800-KERNEL.tgz AIC_DIR/firmware`
+   (optionally with your own `authorized_keys` file)
+6. **SD card image:** `tools/build-image.sh rootfs/rootfs.tar OUT_DIR/u-boot-sunxi-with-spl.bin IMAGE.img`
+7. **Release files:** `tools/build-release.sh OUT_DIR AIC_DIR/aic8800-KERNEL.tgz IMAGE.img RELEASE_DIR`
+
+`tools/build-rescue.sh` and `tools/build-rescue-sd.sh` build a small rescue system (kernel with a
+busybox initramfs) that was used to bring up the board.
+
+## Credits and licenses
+
+Built on [Linux](https://kernel.org), the sunxi patches of [Armbian](https://github.com/armbian/build),
+[U-Boot](https://u-boot.org), [Trusted Firmware-A](https://www.trustedfirmware.org), the AIC8800
+driver packaging of [radxa-pkg/aic8800](https://github.com/radxa-pkg/aic8800) and
+[Debian](https://www.debian.org). The `cloudkey-*` programs come from
+[UCKG2PLUS](https://github.com/RayTrunk/UCKG2PLUS).
+
+The scripts and documentation in this repository are under the [MIT license](LICENSE). This does not
+cover `dts/` (GPL-2.0+ OR MIT, as marked) and the driver patches in `patches/` (GPL-2.0). The kernel,
+the AIC8800 driver (GPL-2.0), U-Boot (GPL-2.0+), TF-A (BSD-3-Clause) and the Debian packages in the
+released images keep their own licenses; their sources are the upstream versions in
+[kernel/SOURCES](kernel/SOURCES) plus the files in this repository.
+
+The firmware of the AIC8800 WiFi and Bluetooth chip is included in the images as it is distributed by
+radxa-pkg/aic8800. It is not part of this repository and its copyright stays with AICSemi. If you
+hold rights to it and object to its distribution, please open an issue.

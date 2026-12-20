@@ -1,0 +1,10 @@
+#!/bin/sh
+# Runs once on first boot: create per-device SSH host keys and grow / to the end of its disk.
+set -e
+ssh-keygen -A
+ROOT=$(findmnt -no SOURCE /)			# e.g. /dev/mmcblk0p1
+DISK=/dev/$(lsblk -no PKNAME "$ROOT")
+PART=$(cat "/sys/class/block/${ROOT##*/}/partition")
+growpart "$DISK" "$PART" || true		# exit code 1 also means "already full size"
+resize2fs "$ROOT" || true
+rm -f /etc/cloudkey-firstboot

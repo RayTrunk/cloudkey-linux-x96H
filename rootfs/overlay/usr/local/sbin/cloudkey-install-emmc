@@ -1,0 +1,125 @@
+#!/bin/bash
+# Installs the running Debian from the SD card onto the built-in eMMC of the X96H.
+# Same layout as the SD card: MBR, mainline U-Boot (SPL "eGON.BT0") at 8 KiB, one partition from 16 MiB
+# to the end. The first 32 MiB of the eMMC and its boot partitions boot0/boot1 are saved to the SD card
+# before anything is written (the Android boot loader of the factory is at 8 KiB and 256 KiB).
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin LC_ALL=C.UTF-8
+
+START=32768			# first sector of the root partition, 16 MiB
+UB=16				# U-Boot with SPL from sector 16 (8 KiB) to START
+MNT=/mnt/emmc-install
+SAVE=/root/emmc-backup-$(date +%Y%m%d-%H%M%S)
+
+usage() {
+	cat <<-END
+	Usage: cloudkey-install-emmc [options]
+	  (none)     install, asks before erasing the eMMC
+	  --check    only check whether the installation is possible, write nothing
+	  -y, --yes  do not ask
+	END
+}
+die() { echo "ERROR: $*" >&2; exit 1; }
+MODE=install YES=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--check) MODE=check ;;
+		-y|--yes) YES=1 ;;
+		-h|--help) usage; exit 0 ;;
+		*) usage >&2; exit 2 ;;
+	esac
+	shift
+done
+[ "$(id -u)" = 0 ] || die "Please run with sudo"
+tr '\0' '\n' < /proc/device-tree/compatible | grep -qx 'x96,x96h' || die "This is not an X96H"
+
+# --- Find the devices: the card holding / and the eMMC; the numbers differ between kernels ---
+ROOT=$(findmnt -no SOURCE /)
+SD=/dev/$(lsblk -no PKNAME "$ROOT" 2>/dev/null | head -n1)
+[ "$(cat /sys/block/${SD##*/}/device/type 2>/dev/null)" = SD ] && [ "$ROOT" = "${SD}p1" ] ||
+	die "Debian must run from partition 1 of the SD card (root is $ROOT)"
+EMMC=""
+for b in /sys/block/mmcblk*; do
+	[ "$(cat "$b/device/type" 2>/dev/null)" = MMC ] && [ -b "/dev/${b##*/}" ] && EMMC=/dev/${b##*/}
+done
+[ -n "$EMMC" ] || die "No eMMC found"
+if grep -q "^$EMMC" <<< "$(findmnt -rno SOURCE)"; then die "A partition of the eMMC is mounted, unmount it first"; fi
+spl() { [ "$(dd if="$1" bs=1 skip=$((UB * 512 + 4)) count=8 status=none)" = eGON.BT0 ]; }
+spl "$SD" || die "No U-Boot (eGON.BT0) at 8 KiB of the SD card"
+grep -q 'extlinux' < <(dd if="$SD" bs=512 skip=$UB count=$((START - UB)) status=none | tr -c '[:print:]' '\n') ||
+	die "The U-Boot of the SD card does not support extlinux"
+EMMC_BYTES=$(blockdev --getsize64 "$EMMC")
+USED=$(df -B1 --output=used / | tail -n1)
+[ $((EMMC_BYTES - START * 512)) -gt $((USED + USED / 5)) ] || die "The eMMC is too small for this system"
+FREE=$(df -B1 --output=avail / | tail -n1)
+[ "$FREE" -gt $((48 * 1048576)) ] || die "Not enough space on the SD card for the backup (40 MiB)"
+
+echo "SD card: $(lsblk -dno SIZE "$SD"), root $ROOT, $((USED / 1048576)) MiB used"
+echo "eMMC:    $EMMC, $(lsblk -dno SIZE "$EMMC"), $(spl "$EMMC" && echo "a boot loader at 8 KiB" || echo "no boot loader at 8 KiB"), partitions now:"
+lsblk -no NAME,SIZE,FSTYPE,LABEL "$EMMC" | sed 's/^/         /'
+if [ $MODE = check ]; then echo "The installation is possible: sudo cloudkey-install-emmc"; exit 0; fi
+
+if [ -z "$YES" ]; then
+	echo
+	echo "ALL DATA ON THE eMMC WILL BE ERASED (Android or another system)."
+	echo "The first 32 MiB and the boot partitions are saved to $SAVE first."
+	read -rp "Type ERASE to continue: " a || true
+	[ "$a" = ERASE ] || die "Aborted, nothing was changed"
+fi
+
+# --- 1. Backup to the SD card: first 32 MiB (partition table, boot loader), boot0, boot1 ---
+mkdir -p "$SAVE"
+chmod 700 "$SAVE"
+dd if="$EMMC" of="$SAVE/emmc-first-32MiB.bin" bs=1M count=32 status=none
+for p in boot0 boot1; do [ ! -b "${EMMC}$p" ] || dd if="${EMMC}$p" of="$SAVE/emmc-$p.bin" bs=1M status=none; done
+sfdisk -d "$EMMC" > "$SAVE/partition-table.txt" 2>/dev/null || true
+(cd "$SAVE" && sha256sum *.bin > SHA256SUMS)
+sync
+cmp -s <(dd if="$EMMC" bs=1M count=32 status=none) "$SAVE/emmc-first-32MiB.bin" || die "The backup differs from the eMMC, nothing was changed"
+echo "Saved: $SAVE (restore: dd if=$SAVE/emmc-first-32MiB.bin of=$EMMC bs=1M)"
+
+# --- 2. Erase the old boot loaders and partition tables, write an MBR with one partition ---
+trap 'echo "ERROR: interrupted. The eMMC may not boot, the SD card still does. Backup: $SAVE" >&2' ERR
+wipefs -aq "$EMMC"p* 2>/dev/null || true
+wipefs -aq "$EMMC"
+dd if=/dev/zero of="$EMMC" bs=1M count=16 conv=fsync status=none	# vendor boot0 at 8 KiB and 256 KiB, GPT
+DISKID=$(od -An -tx4 -N4 /dev/urandom | tr -d ' ')
+PARTUUID=$DISKID-01
+sfdisk -q --wipe always "$EMMC" <<-END
+	label: dos
+	label-id: 0x$DISKID
+	start=$START, type=83
+END
+partx -u "$EMMC" 2>/dev/null || blockdev --rereadpt "$EMMC"
+udevadm settle
+[ -b "${EMMC}p1" ] || die "The new partition ${EMMC}p1 did not appear"
+
+# --- 3. U-Boot of the SD card to the eMMC (sectors 16 .. START-1, the MBR is not touched) ---
+dd if="$SD" of="$EMMC" bs=512 skip=$UB seek=$UB count=$((START - UB)) conv=fsync status=none
+cmp -s <(dd if="$SD" bs=512 skip=$UB count=$((START - UB)) status=none) \
+	<(dd if="$EMMC" bs=512 skip=$UB count=$((START - UB)) status=none) || die "U-Boot on the eMMC differs after writing"
+[ "$(sfdisk --part-type "$EMMC" 1)" = 83 ] || die "The partition table was overwritten"
+
+# --- 4. Filesystem and copy of the running system ---
+mke2fs -q -F -t ext4 -O ^orphan_file -L rootfs "${EMMC}p1"
+mkdir -p "$MNT"
+mount "${EMMC}p1" "$MNT"
+trap 'umount "$MNT" 2>/dev/null || true' EXIT
+echo "Copying the system, this takes a few minutes ..."
+cp -ax --preserve=all / "$MNT/"
+for d in tmp var/tmp; do find "$MNT/$d" -mindepth 1 -delete 2>/dev/null || true; done
+rm -rf "$MNT"/root/emmc-backup-*	# the backup stays on the SD card
+OLD=$(sed -n 's/^PARTUUID=\([^[:space:]]*\).*/\1/p' /etc/fstab | head -n1)
+[ -n "$OLD" ] || die "No PARTUUID in /etc/fstab"
+sed -i "s/$OLD/$PARTUUID/g" "$MNT/etc/fstab" "$MNT/boot/extlinux/extlinux.conf"
+grep -q "$PARTUUID" "$MNT/etc/fstab" && grep -q "root=PARTUUID=$PARTUUID" "$MNT/boot/extlinux/extlinux.conf" ||
+	die "Could not set the new PARTUUID"
+sync
+umount "$MNT"
+trap - EXIT ERR
+e2fsck -fn "${EMMC}p1" > /dev/null || die "The new filesystem has errors"
+
+echo
+echo "Done. Debian is on the eMMC (PARTUUID $PARTUUID)."
+echo "Shut down (sudo poweroff), remove the SD card and switch the box on again."
+echo "With the SD card inserted the box starts from the SD card."

@@ -5,6 +5,10 @@
  * The board is close to the Transpeed 8K618-T. Differences found so far:
  * - DRAM is DDR3 at 1.5 V (the vendor boot loader sets 1500 mV), not 1.36 V.
  * - The SD card detect switch is on PF6 (low with a card), not PI16. Measured in U-Boot with and without card.
+ * - 10/100 Ethernet through EMAC1 and the AC300 PHY inside the H618 package (needs the Armbian sunxi-7.3
+ *   patches: AC300 PHY driver, PWM clock, internal EMAC). Taken from the BigTreeTech CB1 (H618 + AC300).
+ * HDMI comes from the Transpeed dts with the Armbian H616 display pipeline patches, HDMI audio from the
+ * audio hub nodes of sun50i-h616.dtsi.
  */
 
 #include "sun50i-h618-transpeed-8k618-t.dts"
@@ -12,10 +16,150 @@
 / {
 	model = "X96H";
 	compatible = "x96,x96h", "allwinner,sun50i-h618";
+
+	aliases {
+		ethernet0 = &emac1;
+	};
+
+	ac300_pwm_clk: ac300-clk {
+		compatible = "pwm-clock";
+		#clock-cells = <0>;
+		/* 500 ns period -> 2 MHz for the AC300 PHY */
+		pwms = <&pwm 5 500 0>;
+		clock-frequency = <2000000>;
+	};
+};
+
+&sid {
+	ephy_calibration: ephy-calibration@2c {
+		reg = <0x2c 0x2>;
+	};
+};
+
+&emac1 {
+	compatible = "allwinner,sun50i-h616-internal-emac";
+	pinctrl-names = "default";
+	pinctrl-0 = <&rmii_pins>;
+	phy-mode = "rmii";
+	phy-handle = <&ac300_ephy>;
+	phy-supply = <&reg_dldo1>;
+	allwinner,rx-delay-ps = <3100>;
+	allwinner,tx-delay-ps = <700>;
+	status = "okay";
+
+	mdio-mux {
+		compatible = "allwinner,sun8i-h3-mdio-mux";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		mdio-parent-bus = <&mdio1>;
+
+		internal_mdio: mdio@1 {
+			compatible = "allwinner,sun8i-h3-mdio-internal";
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			ac300_ephy: ethernet-phy@0 {
+				compatible = "ethernet-phy-id0044.1400", "allwinner,sun50i-h618-ac300-ephy",
+					     "ethernet-phy-ieee802.3-c22";
+				reg = <0>;
+				clocks = <&ccu CLK_EMAC_25M>, <&ac300_pwm_clk>;
+				clock-names = "ephy", "pwm";
+				nvmem-cells = <&ephy_calibration>;
+				nvmem-cell-names = "calibration";
+			};
+		};
+	};
+};
+
+/*
+ * Port G (SDIO WiFi on mmc1, Bluetooth UART1) runs at 1.8 V: the vendor device tree supplies it from a
+ * fixed 1.8 V "pio-18" regulator. The Transpeed dts says dldo1 (3.3 V), which leaves the pin bank in
+ * 3.3 V mode while mmc1 switches the AIC8800 to 1.8 V signalling: short commands pass, data blocks fail.
+ */
+&pio {
+	vcc-pg-supply = <&reg_aldo1>;
+};
+
+/*
+ * The SDIO bus already signals at 1.8 V, so the AIC8800 can run UHS SDR50 (100 MHz) instead of
+ * high speed (50 MHz). SDR104 needs tuning, which sunxi-mmc does not implement.
+ */
+&mmc1 {
+	sd-uhs-sdr50;
+};
+
+/*
+ * USB: the vendor device tree switches the 5 V of the USB sockets with PH8 ("usb0-drvvbus", shared
+ * by all four ports) and uses all four host controllers. The Transpeed dts has neither, so without
+ * this the sockets stay unpowered.
+ */
+/ {
+	reg_usb_vbus: regulator-usb-vbus {
+		compatible = "regulator-fixed";
+		regulator-name = "usb-vbus";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		regulator-enable-ramp-delay = <1000>;
+		vin-supply = <&reg_vcc5v>;
+		gpio = <&pio 7 8 GPIO_ACTIVE_HIGH>;	/* PH8 */
+		enable-active-high;
+	};
+};
+
+&usbphy {
+	usb0_vbus-supply = <&reg_usb_vbus>;
+	usb1_vbus-supply = <&reg_usb_vbus>;
+	usb2_vbus-supply = <&reg_usb_vbus>;
+	usb3_vbus-supply = <&reg_usb_vbus>;
+};
+
+&ehci2 {
+	status = "okay";
+};
+
+&ohci2 {
+	status = "okay";
+};
+
+&ehci3 {
+	status = "okay";
+};
+
+&ohci3 {
+	status = "okay";
+};
+
+&mdio1 {
+	compatible = "snps,dwmac-mdio";
+};
+
+&pwm {
+	status = "okay";
+};
+
+&pwm5 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pwm5_pin>;
+	clk_bypass_output = <0x1>;
+	status = "okay";
 };
 
 &mmc0 {
 	cd-gpios = <&pio 5 6 GPIO_ACTIVE_LOW>;	/* PF6 */
+};
+
+/* HDMI audio through the audio hub (Armbian sunxi_v2 drivers), as on the Orange Pi Zero2W. */
+&ahub_dam_plat {
+	status = "okay";
+};
+
+&ahub1_plat {
+	status = "okay";
+};
+
+&ahub1_mach {
+	status = "okay";
 };
 
 &reg_dcdc3 {

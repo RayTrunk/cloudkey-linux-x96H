@@ -1,0 +1,53 @@
+#!/bin/sh
+# System overview after login, run by pam_motd on the console and for SSH.
+export LC_ALL=C.UTF-8
+
+val() { cat "$1" 2>/dev/null; }
+mhz() { [ -n "$1" ] && awk -v k="$1" 'BEGIN { printf "%.2f", k / 1000000 }'; }
+
+. /etc/os-release
+UP=$(awk '{ s = int($1); d = int(s / 86400); h = int(s % 86400 / 3600); m = int(s % 3600 / 60)
+	if (d) printf "%d d %d h", d, h; else if (h) printf "%d h %d min", h, m; else printf "%d min", m }' /proc/uptime)
+read -r L1 L5 L15 _ < /proc/loadavg
+
+C=/sys/devices/system/cpu/cpu0/cpufreq
+CPU="$(nproc) cores"
+[ -r $C/scaling_cur_freq ] && CPU="$CPU, $(mhz "$(val $C/cpuinfo_min_freq)")-$(mhz "$(val $C/cpuinfo_max_freq)") GHz, now $(mhz "$(val $C/scaling_cur_freq)") GHz"
+T=$(val /sys/class/thermal/thermal_zone0/temp)
+[ -n "$T" ] && CPU="$CPU, $((T / 1000)) °C"
+
+MEM=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 }
+	END { printf "%d MiB of %.1f GiB used", (t - a) / 1024, t / 1048576 }' /proc/meminfo)
+
+SRC=$(findmnt -no SOURCE /)
+case "$SRC" in
+	/dev/mmcblk0*) WHERE="SD card" ;;
+	/dev/mmcblk1*) WHERE="eMMC" ;;
+	*) WHERE="${SRC#/dev/}" ;;
+esac
+DISK=$(df -h --output=used,size,pcent / | awk 'NR == 2 { printf "%s of %s used (%s)", $1, $2, $3 }')
+EMMC=$(val /etc/cloudkey/emmc-max-frequency)
+[ -n "$EMMC" ] && DISK="$DISK, eMMC clock $((EMMC / 1000000)) MHz"
+
+NET=""
+for d in /sys/class/net/*; do
+	n=${d##*/}
+	[ "$n" = lo ] || [ ! -e "$d/device" ] && continue
+	a=$(ip -4 -o addr show dev "$n" scope global 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4; exit }')
+	[ -n "$a" ] || a="no address"
+	if [ -e "$d/phy80211" ]; then
+		s=$(iw dev "$n" link 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p')
+		[ -n "$s" ] && a="$a ($s)"
+	fi
+	NET="$NET${NET:+   }$n $a"
+done
+
+printf '\n  cloudkey-linux - X96H (Allwinner H618)\n'
+printf '  by RayTrunk - https://github.com/RayTrunk/cloudkey-linux-x96H\n\n'
+printf '  System:   %s, kernel %s\n' "$PRETTY_NAME" "$(uname -r)"
+printf '  Uptime:   %s, load %s %s %s\n' "$UP" "$L1" "$L5" "$L15"
+printf '  CPU:      %s\n' "$CPU"
+printf '  Memory:   %s\n' "$MEM"
+printf '  Storage:  / on the %s: %s\n' "$WHERE" "$DISK"
+printf '  Network:  %s\n' "${NET:-no network card}"
+printf '\n  Settings: sudo cloudkey-config\n\n'

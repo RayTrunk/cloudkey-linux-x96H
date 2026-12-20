@@ -1,0 +1,19 @@
+#!/bin/bash
+# Attaches the Bluetooth part of the AIC8800D80 (UART /dev/ttyS1, 1.5 Mbit/s, RTS/CTS) to bluez.
+# Same steps as the aic-bluetooth script of Radxa/Armbian: reset, then attach.
+# Run by cloudkey-bluetooth.service, which cloudkey-blue enables after installing bluez.
+set -u
+TTY=/dev/ttyS1
+# The firmware is loaded by aic8800_bsp when the SDIO card appears; without the chip there is nothing to do.
+for _ in $(seq 20); do
+	grep -qx 0xc8a1 /sys/bus/sdio/devices/*/vendor 2>/dev/null && break
+	sleep 0.5
+done
+grep -qx 0xc8a1 /sys/bus/sdio/devices/*/vendor 2>/dev/null || { echo "no AIC8800 found" >&2; exit 0; }
+modprobe -q aic8800_btlpm 2>/dev/null || true
+hciattach -r -s 1500000 "$TTY" any 1500000 flow nosleep > /dev/null 2>&1 || { echo "reset of $TTY failed" >&2; exit 1; }
+sleep 0.5
+pkill -f "hciattach.*$TTY" || true
+sleep 0.5
+hciattach -s 1500000 "$TTY" any 1500000 flow nosleep > /dev/null 2>&1 || { echo "attach of $TTY failed" >&2; exit 1; }
+rfkill unblock bluetooth 2>/dev/null || true

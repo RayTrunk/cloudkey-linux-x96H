@@ -1,0 +1,21 @@
+#!/bin/busybox sh
+# Init of the rescue initramfs: a busybox shell on the serial console. It writes nothing by itself.
+/bin/busybox mkdir -p /proc /sys /dev /tmp /mnt /usr/bin /usr/sbin /sbin
+/bin/busybox mount -t proc proc /proc
+/bin/busybox mount -t sysfs sysfs /sys
+/bin/busybox mount -t devtmpfs devtmpfs /dev
+/bin/busybox --install -s
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+echo 0 > /proc/sys/kernel/printk 2>/dev/null
+sleep 3	# USB storage needs a moment
+echo
+echo "=== X96H rescue: $(uname -r) ==="
+for d in /sys/block/mmcblk* /sys/block/sd*; do
+	[ -e "$d" ] || continue
+	n=${d##*/}
+	echo "$n: $(($(cat "$d/size") / 2048)) MiB $(cat "$d/device/name" 2>/dev/null)$(cat "$d/device/model" 2>/dev/null)"
+done
+echo "Nothing is mounted. Commands: busybox (dd, gzip, sha256sum, mount, fdisk ...)"
+while true; do
+	setsid cttyhack sh -l
+done

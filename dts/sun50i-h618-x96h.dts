@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * X96H TV box: Allwinner H618, 4 GB DDR3, AXP1530 (AXP313A), AIC8800D40 WiFi/BT, board YB927_141_V1.1.
+ *
+ * The board is close to the Transpeed 8K618-T. Differences found so far:
+ * - DRAM is DDR3 at 1.5 V (the vendor boot loader sets 1500 mV), not 1.36 V.
+ * - The SD card detect switch is on PF6 (low with a card), not PI16. Measured in U-Boot with and without card.
+ */
+
+#include "sun50i-h618-transpeed-8k618-t.dts"
+
+/ {
+	model = "X96H";
+	compatible = "x96,x96h", "allwinner,sun50i-h618";
+};
+
+&mmc0 {
+	cd-gpios = <&pio 5 6 GPIO_ACTIVE_LOW>;	/* PF6 */
+};
+
+&reg_dcdc3 {
+	regulator-min-microvolt = <1500000>;
+	regulator-max-microvolt = <1500000>;
+};

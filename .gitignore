@@ -1,0 +1,14 @@
+# Only the project folders belong in the repository; notes/ holds console logs with device data.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/LICENSE
+!/dts/
+!/kernel/
+!/patches/
+!/rootfs/
+!/tools/
+!/uboot/
+!/docs/
+__pycache__/

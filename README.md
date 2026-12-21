@@ -143,7 +143,8 @@ H.264 720p60 on the X96H:
 A 720p60 YouTube video with sound played for 38 seconds without a dropped frame on a 1080p60 screen.
 1080p60 and 4K are untested.
 
-Build the archive (see [Building](#building)), copy it to the box and install it:
+Download `cloudkey-media-arm64.tar.gz` from the [latest release](../../releases/latest) to the box, or
+build it yourself (see [Building](#building)), then install it:
 
 ```sh
 sudo tar -xzf cloudkey-media-arm64.tar.gz -C / --no-same-owner

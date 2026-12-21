@@ -27,9 +27,9 @@ Bluetooth chip. Boxes sold under the same name with another board or WiFi chip m
 | Front display | works: time, LAN, WiFi, USB and card icons, see [Front display](#front-display) |
 | Power off | works |
 | GPU (Mali-G31, `panfrost`) | works with Mesa (OpenGL ES 3.1), not included in the image |
-| Video decoder (`cedrus`) | H.264 works with GStreamer `v4l2codecs`, not included in the image; H.265, MPEG-2 and VP8 are offered by the driver but untested |
+| Video decoder (`cedrus`) | H.264 works with mpv and ffmpeg, see [Video playback](#video-playback), not included in the image; H.265, MPEG-2 and VP8 are offered by the driver but untested; no VP9 and AV1 |
 | IR remote, S/PDIF | not supported yet |
-| eMMC installer | the installation ran on one device, starting from the eMMC is untested |
+| eMMC installer | works, installed and started from the eMMC without a card on one device |
 | Kernel updates and rollback | untested on this box, only the check for a new release was tried |
 
 ## Installation
@@ -126,6 +126,38 @@ DIO PC2) and shows:
 `CLOUDKEY_DISPLAY_BRIGHTNESS=0..7` in a drop-in of the service sets the brightness (default 4);
 `sudo systemctl disable --now cloudkey-display` switches the display off.
 
+## Video playback
+
+The ffmpeg and mpv packages of Debian 13 cannot use the video decoder of this chip through the V4L2
+request API. `tools/build-media.sh` builds ffmpeg 7.1.5 and mpv 0.40 with this support, without a
+desktop: mpv puts the decoded frames directly on a display plane. The interface is the same for all
+stateless decoders in the kernel, so the build should also work on Rockchip boxes, but it was only
+tested on the X96H.
+
+H.264 720p60 on the X96H:
+
+| | Software | Hardware |
+|---|---|---|
+| Decoding 1800 frames | 8.9 s, 33.5 s CPU time | 5.3 s, 1.7 s CPU time |
+
+A 720p60 YouTube video with sound played for 38 seconds without a dropped frame on a 1080p60 screen.
+1080p60 and 4K are untested.
+
+Build the archive (see [Building](#building)), copy it to the box and install it:
+
+```sh
+sudo tar -xzf cloudkey-media-arm64.tar.gz -C / --no-same-owner
+sudo apt install libasound2t64 libass9 libbz2-1.0 libdav1d7 libdisplay-info2 libdrm2 libegl1 libgbm1 \
+    libgnutls30t64 liblua5.2-0 libplacebo349 libudev1 zlib1g libgl1-mesa-dri libegl-mesa0 libgles2
+sudo /opt/cloudkey-media/bin/mpv VIDEO
+```
+
+Run it on the console, not inside a desktop. For YouTube, install a current
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) (the one in Debian 13 was too old in our test) and select
+H.264, for example `--ytdl-format=298+140` for 720p60. The defaults are in
+`/opt/cloudkey-media/etc/mpv/mpv.conf`; without the overlay setting and `profile=fast` the scaling of
+mpv is too slow for the Mali-G31 and most frames are dropped.
+
 ## Fixes compared to other images
 
 - WiFi: the pins of the SDIO bus (port G) get their 1.8 V supply, without it the AIC8800 does not answer.
@@ -157,6 +189,8 @@ are listed in [kernel/SOURCES](kernel/SOURCES).
    (optionally with your own `authorized_keys` file)
 6. **SD card image:** `tools/build-image.sh rootfs/rootfs.tar OUT_DIR/u-boot-sunxi-with-spl.bin IMAGE.img`
 7. **Release files:** `tools/build-release.sh OUT_DIR AIC_DIR/aic8800-KERNEL.tgz IMAGE.img RELEASE_DIR`
+8. **Video playback (optional):** `tools/build-media.sh WORK_DIR`, needs an amd64 host, user namespaces
+   and about 2 GB; the result is `WORK_DIR/cloudkey-media-arm64.tar.gz`
 
 `tools/build-rescue.sh` and `tools/build-rescue-sd.sh` build a small rescue system (kernel with a
 busybox initramfs) that was used to bring up the board.
@@ -165,13 +199,15 @@ busybox initramfs) that was used to bring up the board.
 
 Built on [Linux](https://kernel.org), the sunxi patches of [Armbian](https://github.com/armbian/build),
 [U-Boot](https://u-boot.org), [Trusted Firmware-A](https://www.trustedfirmware.org), the AIC8800
-driver packaging of [radxa-pkg/aic8800](https://github.com/radxa-pkg/aic8800) and
+driver packaging of [radxa-pkg/aic8800](https://github.com/radxa-pkg/aic8800), the V4L2 request
+support for [ffmpeg](https://github.com/Kwiboo/FFmpeg) and
+[mpv](https://github.com/mpv-player/mpv/pull/14690) and
 [Debian](https://www.debian.org). The `cloudkey-*` programs come from
 [UCKG2PLUS](https://github.com/RayTrunk/UCKG2PLUS).
 
 The scripts and documentation in this repository are under the [MIT license](LICENSE). This does not
-cover `dts/` (GPL-2.0+ OR MIT, as marked) and the driver patches in `patches/` (GPL-2.0). The kernel,
-the AIC8800 driver (GPL-2.0), U-Boot (GPL-2.0+), TF-A (BSD-3-Clause) and the Debian packages in the
+cover `dts/` (GPL-2.0+ OR MIT, as marked), the driver patches in `patches/aic8800` (GPL-2.0) and the mpv
+patch in `patches/mpv` (the license of mpv). The kernel, the AIC8800 driver (GPL-2.0), U-Boot (GPL-2.0+), TF-A (BSD-3-Clause) and the Debian packages in the
 released images keep their own licenses; their sources are the upstream versions in
 [kernel/SOURCES](kernel/SOURCES) plus the files in this repository.
 

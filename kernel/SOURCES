@@ -17,3 +17,9 @@ u-boot           https://source.denx.de/u-boot/u-boot.git  v2026.10
 tf-a (bl31)      https://review.trustedfirmware.org/TF-A/trusted-firmware-a  v2.16.0
                  (87cc230066271910096e025cf07376dba6c361d8), PLAT=sun50i_h616
                  both built by tools/build-uboot.sh
+
+# Optional video playback, built by tools/build-media.sh (not part of the images)
+ffmpeg           Debian source 7.1.5 + https://github.com/Kwiboo/FFmpeg  n7.1.3...fad85d9c76611c09b561167ab405c667a0dcdeb7
+mpv              Debian source 0.40.0 + patches/mpv/v4l2request.patch, from
+                 https://github.com/mpv-player/mpv/pull/14690 (beb3771179b45096702c0b15704bf5b0ca5f9d61)
+                 without the change for vo_dmabuf_wayland.c, which does not apply to 0.40.0

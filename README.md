@@ -159,6 +159,10 @@ H.264, for example `--ytdl-format=298+140` for 720p60. The defaults are in
 `/opt/cloudkey-media/etc/mpv/mpv.conf`; without the overlay setting and `profile=fast` the scaling of
 mpv is too slow for the Mali-G31 and most frames are dropped.
 
+mpv needs access to the GPU (`/dev/dri/renderD128`, group `render`), otherwise it falls back to software
+rendering and drops most frames. Images up to v0.1.0 do not add the first user to this group; fix it
+once with `sudo usermod -aG render $USER` and log in again.
+
 ## Fixes compared to other images
 
 - WiFi: the pins of the SDIO bus (port G) get their 1.8 V supply, without it the AIC8800 does not answer.

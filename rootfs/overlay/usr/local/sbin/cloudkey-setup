@@ -26,7 +26,7 @@ while :; do
 	[ ${#P1} -ge 8 ] || { msg "Please use at least 8 characters."; continue; }
 	break
 done
-useradd -m -s /bin/bash -G sudo,netdev,audio,video,plugdev,dialout "$U" 2>/dev/null ||
+useradd -m -s /bin/bash -G sudo,netdev,audio,video,render,plugdev,dialout "$U" 2>/dev/null ||
 	useradd -m -s /bin/bash -G sudo "$U" || die "Cannot create the user $U"
 printf '%s:%s\n' "$U" "$P1" | chpasswd || die "Cannot set the password"
 unset P1 P2

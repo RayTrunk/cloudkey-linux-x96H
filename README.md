@@ -27,9 +27,10 @@ Bluetooth chip. Boxes sold under the same name with another board or WiFi chip m
 | Front display | works: time, LAN, WiFi, USB and card icons, see [Front display](#front-display) |
 | Power off | works |
 | GPU (Mali-G31, `panfrost`) | works with Mesa (OpenGL ES 3.1), not included in the image |
-| Video decoder (`cedrus`: H.264, H.265, MPEG-2, VP8) | works with GStreamer `v4l2codecs`, not included in the image |
+| Video decoder (`cedrus`) | H.264 works with GStreamer `v4l2codecs`, not included in the image; H.265, MPEG-2 and VP8 are offered by the driver but untested |
 | IR remote, S/PDIF | not supported yet |
-| eMMC installer, kernel updates and rollback | tested on one device |
+| eMMC installer | the installation ran on one device, starting from the eMMC is untested |
+| Kernel updates and rollback | untested on this box, only the check for a new release was tried |
 
 ## Installation
 
@@ -134,8 +135,8 @@ DIO PC2) and shows:
   enabled; the device tree of the reference board has neither.
 - microSD card detect on PF6, DRAM supply at 1.5 V.
 - HDMI sound: the audio hub of the H616 display pipeline is enabled.
-- Front display driver (see above), found by probing the GPIOs, as the factory device tree is not
-  public.
+- Front display driver (see above). The pins were found by probing the GPIOs, because the factory
+  device tree was erased together with Android before the display pins were noted.
 - Kernel messages stay off the console (`loglevel=3`), so they do not cover the login.
 
 ## Building

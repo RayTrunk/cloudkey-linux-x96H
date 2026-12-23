@@ -1,0 +1,162 @@
+--- a/libavcodec/v4l2_m2m.h
++++ b/libavcodec/v4l2_m2m.h
+@@ -58,6 +58,19 @@
+     int draining;
+     AVPacket buf_pkt;
+ 
++    /* Timestamps of the packets sent whose frames are not back yet, in output
++     * order, see v4l2_restore_pts(). Only used during decoding. */
++    struct V4L2PendingPts {
++        int64_t pts;
++        int epoch;
++    } *pending;
++    unsigned pending_size;
++    int nb_pending;
++    int epoch;
++    int64_t last_pts;
++    int nb_late;
++    int no_pts;
++
+     /* Reference to a frame. Only used during encoding */
+     AVFrame *frame;
+ 
+--- a/libavcodec/v4l2_m2m_dec.c
++++ b/libavcodec/v4l2_m2m_dec.c
+@@ -25,6 +25,7 @@
+ #include <sys/ioctl.h>
+ #include "libavutil/pixfmt.h"
+ #include "libavutil/pixdesc.h"
++#include "libavutil/mem.h"
+ #include "libavutil/opt.h"
+ #include "libavcodec/avcodec.h"
+ #include "codec_internal.h"
+@@ -133,10 +134,86 @@
+     return 0;
+ }
+ 
++static void v4l2_remove_pending(V4L2m2mContext *s, int count)
++{
++    s->nb_pending -= count;
++    memmove(s->pending, s->pending + count, s->nb_pending * sizeof(*s->pending));
++}
++
++/* Notes the timestamp of a packet that has been handed to the driver. */
++static void v4l2_note_pts(AVCodecContext *avctx, V4L2m2mContext *s, int64_t pts)
++{
++    AVRational tb = avctx->pkt_timebase;
++    void *pending;
++    int i;
++
++    if (pts == AV_NOPTS_VALUE) {
++        s->no_pts = 1;
++        return;
++    }
++    /* After a jump, all earlier frames still come first. */
++    if (s->nb_pending && tb.num && tb.den &&
++        FFABS(pts - s->last_pts) > av_rescale(10, tb.den, tb.num))
++        s->epoch++;
++    s->last_pts = pts;
++
++    for (i = s->nb_pending; i > 0; i--) {
++        if (s->pending[i - 1].epoch < s->epoch || s->pending[i - 1].pts < pts)
++            break;
++        if (s->pending[i - 1].pts == pts)
++            return;                     /* second field */
++    }
++    /* The driver may take hundreds of packets ahead. */
++    pending = s->nb_pending < 8192 ?
++        av_fast_realloc(s->pending, &s->pending_size,
++                        (s->nb_pending + 1) * sizeof(*s->pending)) : NULL;
++    if (!pending) {
++        s->no_pts = 1;
++        return;
++    }
++    s->pending = pending;
++    memmove(s->pending + i + 1, s->pending + i, (s->nb_pending - i) * sizeof(*s->pending));
++    s->pending[i].pts   = pts;
++    s->pending[i].epoch = s->epoch;
++    s->nb_pending++;
++}
++
++/* Some drivers (meson-vdec) return the frames in the right order, but now and then
++ * with the timestamp of another frame. As frames come in the order of presentation,
++ * the right one is the smallest that is still pending. If the driver keeps reporting
++ * later ones, frames have been dropped and it is believed. */
++static void v4l2_restore_pts(V4L2m2mContext *s, AVFrame *frame)
++{
++    int i;
++
++    if (s->no_pts || !s->nb_pending)
++        return;
++    for (i = 0; i < s->nb_pending; i++)
++        if (FFABS(s->pending[i].pts - frame->pts) <= 2)
++            break;
++    if (i == s->nb_pending)
++        i = 0;                          /* used already or never sent */
++    else if (!i)
++        s->nb_late = 0;
++    else if (i < 5 && ++s->nb_late < 8)
++        i = 0;
++    if (i)
++        s->nb_late = 0;
++    frame->pts = s->pending[i].pts;
++    v4l2_remove_pending(s, i + 1);
++}
++
++static int v4l2_dequeue_frame(V4L2m2mContext *s, AVFrame *frame, int timeout)
++{
++    int ret = ff_v4l2_context_dequeue_frame(&s->capture, frame, timeout);
++    if (!ret)
++        v4l2_restore_pts(s, frame);
++    return ret;
++}
++
+ static int v4l2_receive_frame(AVCodecContext *avctx, AVFrame *frame)
+ {
+     V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
+-    V4L2Context *const capture = &s->capture;
+     V4L2Context *const output = &s->output;
+     int ret;
+ 
+@@ -144,7 +221,7 @@
+         ret = ff_decode_get_packet(avctx, &s->buf_pkt);
+         if (ret < 0) {
+             if (ret == AVERROR(EAGAIN))
+-                return ff_v4l2_context_dequeue_frame(capture, frame, 0);
++                return v4l2_dequeue_frame(s, frame, 0);
+             else if (ret != AVERROR_EOF)
+                 return ret;
+         }
+@@ -158,8 +235,11 @@
+         goto fail;
+ 
+     /* if EAGAIN don't unref packet and try to enqueue in the next iteration */
+-    if (ret != AVERROR(EAGAIN))
++    if (ret != AVERROR(EAGAIN)) {
++        if (s->buf_pkt.size)
++            v4l2_note_pts(avctx, s, s->buf_pkt.pts);
+         av_packet_unref(&s->buf_pkt);
++    }
+ 
+     if (!s->draining) {
+         ret = v4l2_try_start(avctx);
+@@ -172,7 +252,7 @@
+     }
+ 
+ dequeue:
+-    return ff_v4l2_context_dequeue_frame(capture, frame, -1);
++    return v4l2_dequeue_frame(s, frame, -1);
+ fail:
+     av_packet_unref(&s->buf_pkt);
+     return ret;
+@@ -217,6 +297,10 @@
+ 
+ static av_cold int v4l2_decode_close(AVCodecContext *avctx)
+ {
++    V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
++
++    if (s)
++        av_freep(&s->pending);
+     return ff_v4l2_m2m_codec_end(avctx->priv_data);
+ }
+ 

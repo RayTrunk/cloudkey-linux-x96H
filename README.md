@@ -159,6 +159,9 @@ H.264, for example `--ytdl-format=298+140` for 720p60. The defaults are in
 `/opt/cloudkey-media/etc/mpv/mpv.conf`; without the overlay setting and `profile=fast` the scaling of
 mpv is too slow for the Mali-G31 and most frames are dropped.
 
+ffmpeg can copy streams into MP4, Matroska, WebM and MPEG-TS files, which yt-dlp needs to join picture and
+sound (`--ffmpeg-location /opt/cloudkey-media/bin`). It has no encoders for H.264, VP9, AAC or Opus.
+
 mpv needs access to the GPU (`/dev/dri/renderD128`, group `render`), otherwise it falls back to software
 rendering and drops most frames. Images up to v0.1.0 do not add the first user to this group; fix it
 once with `sudo usermod -aG render $USER` and log in again.

@@ -27,6 +27,7 @@ rm -rf "$W/src" && mkdir -p "$W/src/ffmpeg" "$W/src/mpv"
 tar -xf "$W/dl/ffmpeg.tar.xz" -C "$W/src/ffmpeg" --strip-components=1
 tar -xf "$W/dl/mpv.tar.gz" -C "$W/src/mpv" --strip-components=1
 patch -s -p1 -d "$W/src/ffmpeg" < "$W/dl/ffmpeg.patch"
+patch -s -p1 -d "$W/src/ffmpeg" < "$R/patches/ffmpeg/v4l2m2m-pts-order.patch"
 patch -s -p1 -d "$W/src/mpv" < "$R/patches/mpv/v4l2request.patch"
 cp "$R/tools/build-media-inner.sh" "$W/src/"
 

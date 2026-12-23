@@ -14,7 +14,7 @@ cd /src/ffmpeg
 	--enable-v4l2-request --enable-libdrm --enable-libudev --enable-v4l2-m2m \
 	--enable-gnutls --enable-libdav1d --enable-zlib --enable-bzlib --enable-alsa \
 	--disable-encoders --enable-encoder=png,mjpeg,rawvideo,wrapped_avframe,pcm_s16le \
-	--disable-muxers --enable-muxer=null,rawvideo,framemd5,framecrc,image2,wav
+	--disable-muxers --enable-muxer=null,rawvideo,framemd5,framecrc,image2,wav,mpegts,matroska,webm,mp4
 grep -E '^#define CONFIG_[A-Z0-9]+_V4L2REQUEST_HWACCEL' config_components.h
 make -s -j"$J"
 make -s install

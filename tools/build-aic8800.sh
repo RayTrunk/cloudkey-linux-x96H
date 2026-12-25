@@ -18,7 +18,9 @@ for p in "$(dirname "$(realpath "$0")")"/../patches/aic8800/*.patch; do
 	if patch -d "$SRC" -p1 -R -s -f --dry-run < "$p" > /dev/null 2>&1; then continue; fi
 	patch -d "$SRC" -p1 -s -N < "$p"
 done
-make -C "$KBUILD" M="$SRC" -j"$(nproc)" modules
+# warnings contain the names of header files: without the path of the build machine
+KSRC=$(realpath "$KBUILD/source" 2> /dev/null || echo "$KBUILD")
+make -C "$KBUILD" M="$SRC" KCFLAGS="-fmacro-prefix-map=$KSRC/=" -j"$(nproc)" modules
 
 STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE"' EXIT

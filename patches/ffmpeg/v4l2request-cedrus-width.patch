@@ -1,0 +1,36 @@
+v4l2request: ask cedrus for rows of a multiple of 64 bytes
+
+SD channels (720x576), 848x480 and 426x240 had wrong colors in almost every frame on the H618, and the
+Mali-G31 cannot import such rows. Widths like 1280, 1920, 960 and 1024 were not affected.
+
+--- a/libavutil/hwcontext_v4l2request.c
++++ b/libavutil/hwcontext_v4l2request.c
+@@ -230,15 +230,26 @@
+     struct v4l2_format format = {
+         .type = type,
+     };
++    struct v4l2_capability capability;
++    int width = hwfc->width;
++
++    /*
++     * The rows of cedrus are as long as the width, aligned to 16 bytes. If that
++     * is not a multiple of 32 it writes wrong colors, and Mali GPUs only import
++     * multiples of 64. The size of the picture itself comes from the SPS.
++     */
++    if (!ioctl(fctxi->video_fd, VIDIOC_QUERYCAP, &capability) &&
++        !strcmp(capability.driver, "cedrus"))
++        width = FFALIGN(width, 64);
+ 
+     if (V4L2_TYPE_IS_MULTIPLANAR(type)) {
+-        format.fmt.pix_mp.width = hwfc->width;
++        format.fmt.pix_mp.width = width;
+         format.fmt.pix_mp.height = hwfc->height;
+         format.fmt.pix_mp.pixelformat = pixelformat;
+         format.fmt.pix_mp.plane_fmt[0].sizeimage = buffersize;
+         format.fmt.pix_mp.num_planes = 1;
+     } else {
+-        format.fmt.pix.width = hwfc->width;
++        format.fmt.pix.width = width;
+         format.fmt.pix.height = hwfc->height;
+         format.fmt.pix.pixelformat = pixelformat;
+         format.fmt.pix.sizeimage = buffersize;

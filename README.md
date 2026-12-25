@@ -130,9 +130,12 @@ DIO PC2) and shows:
 
 The ffmpeg and mpv packages of Debian 13 cannot use the video decoder of this chip through the V4L2
 request API. `tools/build-media.sh` builds ffmpeg 7.1.5 and mpv 0.40 with this support, without a
-desktop: mpv puts the decoded frames directly on a display plane. The interface is the same for all
-stateless decoders in the kernel, so the build should also work on Rockchip boxes, but it was only
-tested on the X96H.
+desktop. The interface is the same for all stateless decoders in the kernel; the build also works on
+the X88 Pro 13.
+
+The settings of the package put the decoded frames directly on a display plane. The display driver of
+the H618 cannot show video this way yet, so mpv needs `--gpu-hwdec-interop=v4l2request` on this box:
+the GPU then draws the picture. `cloudkey-media` does this by itself from version 0.1.30.
 
 H.264 720p60 on the X96H:
 
@@ -140,8 +143,7 @@ H.264 720p60 on the X96H:
 |---|---|---|
 | Decoding 1800 frames | 8.9 s, 33.5 s CPU time | 5.3 s, 1.7 s CPU time |
 
-A 720p60 YouTube video with sound played for 38 seconds without a dropped frame on a 1080p60 screen.
-1080p60 and 4K are untested.
+Live TV in 1080p50 plays smoothly on a 1080p60 screen with 43 % of one CPU core. 1080p60 and 4K are untested.
 
 Download `cloudkey-media-arm64.tar.gz` from the [latest release](../../releases/latest) to the box, or
 build it yourself (see [Building](#building)), then install it:
@@ -150,13 +152,13 @@ build it yourself (see [Building](#building)), then install it:
 sudo tar -xzf cloudkey-media-arm64.tar.gz -C / --no-same-owner
 sudo apt install libasound2t64 libass9 libbz2-1.0 libdav1d7 libdisplay-info2 libdrm2 libegl1 libgbm1 \
     libgnutls30t64 liblua5.2-0 libplacebo349 libudev1 zlib1g libgl1-mesa-dri libegl-mesa0 libgles2
-sudo /opt/cloudkey-media/bin/mpv VIDEO
+sudo /opt/cloudkey-media/bin/mpv --gpu-hwdec-interop=v4l2request VIDEO
 ```
 
 Run it on the console, not inside a desktop. For YouTube, install a current
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) (the one in Debian 13 was too old in our test) and select
 H.264, for example `--ytdl-format=298+140` for 720p60. The defaults are in
-`/opt/cloudkey-media/etc/mpv/mpv.conf`; without the overlay setting and `profile=fast` the scaling of
+`/opt/cloudkey-media/etc/mpv/mpv.conf`; without `profile=fast` the scaling of
 mpv is too slow for the Mali-G31 and most frames are dropped.
 
 ffmpeg can copy streams into MP4, Matroska, WebM and MPEG-TS files, which yt-dlp needs to join picture and

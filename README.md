@@ -55,6 +55,20 @@ console (115200 baud, pads `RX TX GND` on the bottom of the board).
 
 After every login an overview shows the kernel, temperature, memory, storage and network addresses.
 
+### TV interface (optional)
+
+[cloudkey-media](https://github.com/RayTrunk/cloudkey-media) turns the box into a TV box with live TV, YouTube, radio,
+news and weather. The image already knows the
+[package repository](https://github.com/RayTrunk/cloudkey-apt) it comes from:
+
+```sh
+sudo apt update
+sudo apt install cloudkey-media cloudkey-mpv
+sudo apt install --no-install-recommends cog gstreamer1.0-alsa gstreamer1.0-gl \
+    gstreamer1.0-plugins-bad gstreamer1.0-plugins-good   # only for YouTube
+sudo systemctl enable --now cloudkey-media@$USER   # starts it on the TV, now and at every boot
+```
+
 ### Installing on the eMMC
 
 > **This erases everything on the eMMC, including the Android system of the box.**
@@ -165,7 +179,7 @@ ffmpeg can copy streams into MP4, Matroska, WebM and MPEG-TS files, which yt-dlp
 sound (`--ffmpeg-location /opt/cloudkey-media/bin`). It has no encoders for H.264, VP9, AAC or Opus.
 
 mpv needs access to the GPU (`/dev/dri/renderD128`, group `render`), otherwise it falls back to software
-rendering and drops most frames. Images up to v0.1.0 do not add the first user to this group; fix it
+rendering and drops most frames. The first image, from 2026-12-20, did not add the first user to this group; fix it
 once with `sudo usermod -aG render $USER` and log in again.
 
 ## Fixes compared to other images
@@ -196,7 +210,8 @@ are listed in [kernel/SOURCES](kernel/SOURCES).
 4. **WiFi driver:** `tools/fetch-aic8800.sh AIC_DIR`, then
    `tools/build-aic8800.sh AIC_DIR/src BUILD_DIR AIC_DIR`
 5. **Root filesystem:** `rootfs/build.sh OUT_DIR AIC_DIR/aic8800-KERNEL.tgz AIC_DIR/firmware`
-   (optionally with your own `authorized_keys` file)
+   (optionally with your own `authorized_keys` file). The released images use the shared root filesystem
+   of [cloudkey-rootfs](https://github.com/RayTrunk/cloudkey-rootfs) instead, with boot logo and package repository.
 6. **SD card image:** `tools/build-image.sh rootfs/rootfs.tar OUT_DIR/u-boot-sunxi-with-spl.bin IMAGE.img`
 7. **Release files:** `tools/build-release.sh OUT_DIR AIC_DIR/aic8800-KERNEL.tgz IMAGE.img RELEASE_DIR`
 8. **Video playback (optional):** `tools/build-media.sh WORK_DIR`, needs an amd64 host, user namespaces

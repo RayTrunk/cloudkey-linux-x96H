@@ -28,7 +28,8 @@ Bluetooth chip. Boxes sold under the same name with another board or WiFi chip m
 | Power off | works |
 | GPU (Mali-G31, `panfrost`) | works with Mesa (OpenGL ES 3.1), not included in the image |
 | Video decoder (`cedrus`) | H.264 works with mpv and ffmpeg, see [Video playback](#video-playback), not included in the image; H.265, MPEG-2 and VP8 are offered by the driver but untested; no VP9 and AV1 |
-| IR remote, S/PDIF | not supported yet |
+| IR remote | works with the [TV interface](#tv-interface-optional): NEC, RC-5, RC-6, JVC, Sony, Sanyo and Sharp; new remotes are taught in its settings |
+| S/PDIF | not supported yet |
 | eMMC installer | works, installed and started from the eMMC without a card on one device |
 | Kernel updates and rollback | untested on this box, only the check for a new release was tried |
 
